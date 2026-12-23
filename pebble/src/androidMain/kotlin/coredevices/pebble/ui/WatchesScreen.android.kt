@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
 import co.touchlab.kermit.Logger
+import com.anopticlabs.gravel.network.firstLanAddresses
 import coredevices.libindex.device.KnownIndexDevice
 import coredevices.util.Permission
 import io.rebble.libpebblecommon.connection.AppContext
@@ -33,21 +34,8 @@ actual fun scanPermission(): Permission? {
     }
 }
 
-actual fun getIPAddress(): Pair<String?, String?> {
-    val v4 = NetworkInterface.getNetworkInterfaces()
-        .asSequence()
-        .flatMap { it.inetAddresses.asSequence() }
-        .filter { !it.isLoopbackAddress && it.address.size == 4 }
-        .map { it.hostAddress }
-        .firstOrNull()
-    val v6 = NetworkInterface.getNetworkInterfaces()
-        .asSequence()
-        .flatMap { it.inetAddresses.asSequence() }
-        .filter { !it.isLoopbackAddress && it.address.size == 16 }
-        .map { it.hostAddress?.substringBefore("%") }
-        .firstOrNull()
-    return Pair(v4, v6)
-}
+actual fun getIPAddress(): Pair<String?, String?> =
+    firstLanAddresses(NetworkInterface.getNetworkInterfaces())
 
 actual fun openSystemBluetoothSettings(appContext: AppContext) {
     val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
