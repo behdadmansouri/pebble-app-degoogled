@@ -173,7 +173,7 @@ class ModelManager(
                 model = WhisperModelCatalog.stepDown(model) ?: break
             }
             return when (model.tier) {
-                WhisperTier.Small -> RecommendedModel.Standard(model.id)
+                WhisperTier.Parakeet, WhisperTier.Small -> RecommendedModel.Standard(model.id)
                 WhisperTier.Base -> RecommendedModel.Lite(model.id)
                 WhisperTier.Tiny -> RecommendedModel.Minimal(model.id)
             }

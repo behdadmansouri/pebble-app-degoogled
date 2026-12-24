@@ -4,7 +4,7 @@ import com.anopticlabs.gravel.models.ModelRole
 import com.anopticlabs.gravel.models.PinnedModel
 
 /**
- * Whisper size tiers in the catalog, largest first. Each tier is one
+ * Size tiers in the catalog, largest first. Each tier is one
  * architecture, so the multilingual and English-only entries of a tier
  * cost the same to run; [cheaper] walks toward the floor, which is how
  * the speed-based recommendation steps down.
@@ -17,7 +17,8 @@ enum class WhisperTier(
      */
     val longFormBytes: Long,
 ) {
-    Small(340L shl 20), Base(250L shl 20), Tiny(225L shl 20);
+    /** NVIDIA Parakeet TDT 0.6B on the same engine library; a rough figure, not yet measured on a phone. */
+    Parakeet(700L shl 20), Small(340L shl 20), Base(250L shl 20), Tiny(225L shl 20);
 
     /** The next tier down, or null at the floor. */
     fun cheaper(): WhisperTier? = entries.getOrNull(ordinal + 1)
@@ -125,7 +126,26 @@ object WhisperModelCatalog {
     // full window with base inside it still gets a local option. RAM
     // never recommends tiny; it is a user's or a speed-based step-down's
     // pick.
+    //
+    // Parakeet is served from the engine authors' own conversion, pinned
+    // 2026-12-23 from the repository's declared size and SHA-256 and a
+    // fresh download that matched both. NVIDIA publishes the weights under
+    // CC-BY-4.0; the conversion's page says MIT, and the stricter one is
+    // recorded. Never recommended by itself: it is a user's pick.
     val MODELS: List<WhisperModel> = listOf(
+        WhisperModel(
+            id = "parakeet-tdt-0.6b-v3",
+            tier = WhisperTier.Parakeet,
+            displayName = "NVIDIA Parakeet v3 (25 European languages)",
+            fileName = "ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+            sha256 = "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+            sizeBytes = 668_757_119L,
+            minRamBytes = 6 * GIB,
+            multilingual = true,
+            repo = "ggml-org/parakeet-GGUF",
+            commit = "35156454d1a39de06863303dd209fd2bed6ee079",
+            license = "CC-BY-4.0",
+        ),
         WhisperModel(
             id = "whisper-small",
             tier = WhisperTier.Small,

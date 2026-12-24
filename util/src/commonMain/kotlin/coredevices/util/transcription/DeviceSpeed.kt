@@ -72,6 +72,9 @@ object WhisperSpeedCalibration {
         WhisperTier.Tiny to 0.77,
         WhisperTier.Base to 1.41,
         WhisperTier.Small to 4.68,
+        // Not measured on the reference phone: Small's figure times the ratio of the two on an
+        // arm64 server at this engine revision and these compile flags (tools/speech-bench).
+        WhisperTier.Parakeet to 4.68,
     )
 
     /** The reference phone's full-window seconds for [tier], null while it is not yet re-measured (0 or absent). */

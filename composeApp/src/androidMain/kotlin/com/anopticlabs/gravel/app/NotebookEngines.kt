@@ -488,7 +488,7 @@ class NotebookText(private val generator: TextGenerator) : CaptureText {
  */
 internal fun longFormNeedBytes(modelName: String?, loaded: Boolean): Long {
     val model = modelName?.let(WhisperModelCatalog::byId)
-    val tier = model?.tier ?: WhisperTier.entries.first()
+    val tier = model?.tier ?: WhisperTier.entries.maxBy { it.longFormBytes }
     val weights = if (loaded) 0L else model?.sizeBytes ?: WhisperModelCatalog.MODELS.maxOf { it.sizeBytes }
     return tier.longFormBytes + weights
 }

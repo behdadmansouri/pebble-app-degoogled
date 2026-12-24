@@ -23,6 +23,8 @@ class WhisperModelCatalogTest {
         // in the table is a loud failure naming this test, which points
         // back at that procedure.
         val vetted = mapOf(
+            "parakeet-tdt-0.6b-v3" to
+                ("4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e" to 668_757_119L),
             "whisper-small" to
                 ("1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b" to 487_601_967L),
             "whisper-small-en" to
@@ -66,8 +68,13 @@ class WhisperModelCatalogTest {
     fun urlsResolveThePinnedCommitOnly() {
         for (model in WhisperModelCatalog.MODELS) {
             assertEquals(
-                "https://huggingface.co/ggerganov/whisper.cpp/resolve/" +
-                    "5359861c739e955e79d9a303bcbc70fb988958b1/${model.fileName}",
+                if (model.tier == WhisperTier.Parakeet) {
+                    "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/" +
+                        "35156454d1a39de06863303dd209fd2bed6ee079/${model.fileName}"
+                } else {
+                    "https://huggingface.co/ggerganov/whisper.cpp/resolve/" +
+                        "5359861c739e955e79d9a303bcbc70fb988958b1/${model.fileName}"
+                },
                 ModelCatalog.urlFor(model),
             )
         }
@@ -86,7 +93,7 @@ class WhisperModelCatalogTest {
 
     @Test
     fun unknownIdResolvesToNothing() {
-        assertNull(WhisperModelCatalog.byId("parakeet-tdt-0.6b-v3"))
+        assertNull(WhisperModelCatalog.byId("parakeet-tdt-0.6b-v2"))
         assertNull(WhisperModelCatalog.byId("needle-pebble-ft"))
     }
 
@@ -108,6 +115,15 @@ class WhisperModelCatalogTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun parakeetIsAPickAndStepsDownToSmall() {
+        val parakeet = WhisperModelCatalog.MODELS.single { it.tier == WhisperTier.Parakeet }
+        for (gib in listOf(2L, 4L, 8L, 16L)) for (english in listOf(true, false)) {
+            assertNotEquals(parakeet.id, WhisperModelCatalog.recommended(gib shl 30, english).model.id)
+        }
+        assertEquals("whisper-small", WhisperModelCatalog.stepDown(parakeet)?.id)
     }
 
     @Test
