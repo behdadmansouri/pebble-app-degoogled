@@ -74,8 +74,8 @@ target_link_options(whispercpu PRIVATE
 # nothing else in the process can interpose them; 16 KB max-page-size keeps
 # the libraries loadable on 16 KB page devices.
 find_library(log-lib log)
-add_library(whisperjni SHARED whisper_jni.cpp)
-target_link_libraries(whisperjni PRIVATE whisper ${log-lib})
+add_library(whisperjni SHARED whisper_jni.cpp parakeet_engine.cpp)
+target_link_libraries(whisperjni PRIVATE whisper parakeet ${log-lib})
 target_link_options(whisperjni PRIVATE
     "-Wl,-z,max-page-size=16384"
     "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/whisper_jni.map")

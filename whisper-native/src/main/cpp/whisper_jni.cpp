@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "ggml-cpu.h"
+#include "parakeet_engine.h"
 #include "whisper.h"
 
 namespace {
@@ -114,6 +115,7 @@ std::once_flag g_log_bridge_once;
 void install_log_bridge() {
     std::call_once(g_log_bridge_once, [] {
         whisper_log_set(log_to_android, nullptr);
+        parakeet_log_set(log_to_android, nullptr);
         ggml_log_set(log_to_android, nullptr);
     });
 }
@@ -435,6 +437,29 @@ struct LongFormCall {
     std::atomic<bool> aborted{false};
 };
 
+// A handle is the engine context's address; a Parakeet model's carries the
+// low bit, which no allocation's address has set, so one handle type serves
+// both engines and every whisper path below stays as it was.
+constexpr jlong kParakeetTag = 1;
+
+parakeet_context *parakeet_of(jlong handle) {
+    return (handle & kParakeetTag) != 0 ? reinterpret_cast<parakeet_context *>(handle & ~kParakeetTag) : nullptr;
+}
+
+// Runs a Parakeet model over [samples]. True with the segments in [out];
+// false after a failure, whose reason is recorded, or a cancel of [call_id].
+bool run_parakeet(parakeet_context *ctx, const float *samples, int n_samples, int n_threads, int64_t call_id,
+                  jlong cpu_mask, jint nice_value, std::vector<parakeet_engine::Segment> &out) {
+    ScopedPlacement placement(cpu_mask, nice_value);
+    const int rc = parakeet_engine::transcribe(
+        ctx, samples, n_samples, n_threads > 0 ? n_threads : kDefaultThreads,
+        [](void *data) -> bool { return is_call_cancelled(*static_cast<const int64_t *>(data)); }, &call_id, out);
+    if (rc == 0) return true;
+    set_last_error(is_call_cancelled(call_id) ? "transcription aborted by cancellation"
+                                              : "parakeet_full failed with code " + std::to_string(rc));
+    return false;
+}
+
 // UTF-8 bytes out, exactly as produced; the Kotlin side decodes. Returns
 // null only on allocation failure (a pending OutOfMemoryError).
 jbyteArray utf8_bytes(JNIEnv *env, const std::string &s) {
@@ -464,6 +489,22 @@ Java_coredevices_whisper_WhisperJNI_nativeInitFd(JNIEnv *, jclass, jint fd) {
         set_last_error("fdopen failed for model fd " + std::to_string(fd) + ": " + strerror(errno));
         close(fd); // fdopen adopts the fd only on success
         return 0;
+    }
+
+    if (parakeet_engine::is_model(file.get())) {
+        parakeet_context *parakeet = nullptr;
+        // A throw ends the process, for the reason given at whisper's init below.
+        try {
+            parakeet = parakeet_engine::load(file.get());
+        } catch (const std::exception &e) {
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag, "loading a Parakeet model threw: %s; ending the engine process", e.what());
+            abort();
+        }
+        if (parakeet == nullptr) {
+            set_last_error("the Parakeet model did not load (see whisper.cpp logcat lines for the engine's reason)");
+            return 0;
+        }
+        return reinterpret_cast<jlong>(parakeet) | kParakeetTag;
     }
 
     // The loader-based init (whisper.cpp v1.9.5, src/whisper.cpp,
@@ -564,6 +605,17 @@ Java_coredevices_whisper_WhisperJNI_nativeTranscribe(JNIEnv *env, jclass, jlong 
 
     const int n_samples = static_cast<int>(n_pinned);
     report_input(n_samples);
+
+    if (parakeet_context *parakeet = parakeet_of(handle)) {
+        std::vector<parakeet_engine::Segment> segments;
+        const bool done = run_parakeet(parakeet, pinned, n_samples, n_threads, this_call, cpu_mask, nice_value, segments);
+        clear_call_cancel(this_call);
+        env->ReleaseFloatArrayElements(pcm, pinned, JNI_ABORT);
+        if (!done) return nullptr;
+        std::string text;
+        for (const auto &segment : segments) text += segment.text;
+        return utf8_bytes(env, text);
+    }
 
     ScopedLanguage lang(env, language);
 
@@ -690,6 +742,25 @@ Java_coredevices_whisper_WhisperJNI_nativeTranscribeLong(JNIEnv *env, jclass, jl
         return nullptr;
     }
 
+    if (parakeet_context *parakeet = parakeet_of(handle)) {
+        std::vector<parakeet_engine::Segment> segments;
+        if (!run_parakeet(parakeet, samples, n_samples, n_threads, call.id, cpu_mask, nice_value, segments)) {
+            return is_call_cancelled(call.id) ? utf8_bytes(env, std::string(1, '\1')) : nullptr;
+        }
+        std::string packed(kLongFormReplyHeaderBytes, '\0');
+        for (const auto &segment : segments) {
+            if (packed.size() + kLongFormSegmentHeaderBytes + segment.text.size() > kMaxLongFormReplyBytes) {
+                set_last_error("long-form transcript passes " + std::to_string(kMaxLongFormReplyBytes) + " bytes");
+                return nullptr;
+            }
+            append_le(packed, static_cast<uint64_t>(segment.t0), 8);
+            append_le(packed, static_cast<uint64_t>(segment.t1), 8);
+            append_le(packed, static_cast<uint64_t>(segment.text.size()), 4);
+            packed += segment.text;
+        }
+        return utf8_bytes(env, packed);
+    }
+
     struct ScopedState {
         whisper_state *state;
         ~ScopedState() { if (state != nullptr) whisper_free_state(state); }
@@ -771,6 +842,10 @@ Java_coredevices_whisper_WhisperJNI_nativeCancel(JNIEnv *, jclass, jlong call_id
 
 extern "C" JNIEXPORT void JNICALL
 Java_coredevices_whisper_WhisperJNI_nativeFree(JNIEnv *, jclass, jlong handle) {
+    if (parakeet_context *parakeet = parakeet_of(handle)) {
+        parakeet_free(parakeet);
+        return;
+    }
     auto *ctx = reinterpret_cast<whisper_context *>(handle);
     if (ctx != nullptr) {
         whisper_free(ctx);

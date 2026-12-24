@@ -24,7 +24,7 @@ interface PinnedModel {
 
 object ModelCatalog {
     /** Weights under any other license are not offered. */
-    val ALLOWED_LICENSES: Set<String> = setOf("MIT", "Apache-2.0")
+    val ALLOWED_LICENSES: Set<String> = setOf("MIT", "Apache-2.0", "CC-BY-4.0")
 
     val MODELS: List<PinnedModel> = WhisperModelCatalog.MODELS + LlmModelCatalog.MODELS
 

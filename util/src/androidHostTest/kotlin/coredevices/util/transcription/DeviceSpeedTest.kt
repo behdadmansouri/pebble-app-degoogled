@@ -3,6 +3,7 @@ package coredevices.util.transcription
 import com.anopticlabs.gravel.models.InferenceExclusion
 import com.russhwolf.settings.MapSettings
 import com.russhwolf.settings.Settings
+import coredevices.util.models.WhisperModelCatalog
 import coredevices.util.models.WhisperTier
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -183,7 +184,7 @@ class DeviceSpeedTest {
         val reference = SpeedScore(WhisperSpeedCalibration.REFERENCE_SCORE_NS, threads = 2, measuredAtEpochMs = 0L)
         val twiceAsSlow = reference.copy(nsPerBlock = reference.nsPerBlock * 2)
         for (tier in WhisperTier.entries) {
-            val id = "whisper-${tier.name.lowercase()}-en"
+            val id = WhisperModelCatalog.MODELS.last { it.tier == tier }.id
             val atReference = assertNotNull(WhisperSpeedCalibration.estimateWindowSeconds(id, reference))
             val expected = assertNotNull(WhisperSpeedCalibration.referenceWindowSeconds(tier)) *
                 WhisperSpeedCalibration.BACKGROUND_MARGIN
