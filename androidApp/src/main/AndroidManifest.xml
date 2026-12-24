@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" tools:node="remove" />
     <!-- WorkManager network constraints (background sync) need this -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The PebbleKit 2 server library defines these three, nothing enforces them, and Android
+         refuses an app that defines a permission an installed app of another signer already
+         defines, as Gravel does. -->
+    <permission android:name="io.rebble.pebblekit2.permission.SEND_DATA_TO_WATCH" tools:node="remove" />
+    <permission android:name="io.rebble.pebblekit2.permission.RECEIVE_DATA_FROM_WATCH" tools:node="remove" />
+    <permission android:name="io.rebble.pebblekit2.permission.READ_PROVIDER" tools:node="remove" />
     <application
         android:name=".MainApplication"
         android:networkSecurityConfig="@xml/network_security_config"
