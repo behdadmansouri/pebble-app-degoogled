@@ -58,7 +58,8 @@ jobs:
           mkdir -p results
           # codec, noise 'snr', level of the speech in dBFS, phone-side level fix
           for cond in "clean none -25 raw" "9800 none -25 raw" "9800 10 -25 raw" "12800 10 -25 raw" "27800 10 -25 raw" \
-                      "9800 20 -45 raw" "9800 20 -60 raw" "9800 20 -60 norm" "9800 20 -70 raw" "9800 20 -70 norm" "12800 20 -70 raw"; do
+                      "9800 20 -45 raw" "9800 20 -60 raw" "9800 20 -60 norm" "9800 20 -70 raw" "9800 20 -70 norm" "12800 20 -70 raw" \
+                      "9800 -40 -105 raw" "9800 -40 -105 norm"; do # the last two: noise near -65 dBFS and no audible speech
             set -- $cond
             name="${{ matrix.set }}_${{ matrix.engine.id }}_$1_$2_$3_$4"
             /usr/bin/time -f "%M KB peak, $name" -a -o results/memory.txt ./build/bench model.bin ${{ matrix.engine.kind }} $1 $2 4 $3 $4 < raw/${{ matrix.set }}/list.tsv > "results/$name.tsv" 2> "results/$name.log" || tail -20 "results/$name.log"
