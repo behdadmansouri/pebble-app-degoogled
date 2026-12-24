@@ -56,6 +56,14 @@ jobs:
           testDebugUnitTest testAndroidHostTest jvmTest lintDebug
           :androidApp:assembleDebugAndroidTest :socketfilter:assembleDebugAndroidTest
           :libpebble3:compileAndroidDeviceTest
+      # Unsigned: this fork's key stays off GitHub, and its APK is signed by hand.
+      - name: Keep the unsigned release APK
+        if: matrix.java-version == 21
+        uses: actions/upload-artifact@v4
+        with:
+          name: gravel-parakeet-unsigned
+          path: androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
+          if-no-files-found: error
       - name: Check the built version against the built commit
         run: |
           expected="$(git describe --tags --first-parent HEAD 2>/dev/null || echo unknown)"

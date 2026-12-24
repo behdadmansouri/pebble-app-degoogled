@@ -1,3 +1,13 @@
+# Gravel Parakeet
+
+**A modified build of [Gravel](https://github.com/david-cant-code/pebble-app-degoogled), not Gravel itself and not supported by its author.** Changes since December 2026, all on the `gravel-parakeet` branch:
+
+- NVIDIA Parakeet TDT 0.6B v3 as one more on-device speech model, run by the whisper.cpp already in the app. The [model](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is by NVIDIA, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted and quantized by [ggml-org](https://huggingface.co/ggml-org/parakeet-GGUF).
+- The Dev Connection menu no longer closes the app on GrapheneOS.
+- Its own app name and id, so it installs beside Gravel. Classic PebbleKit apps cannot ask it whether a watch is connected; PebbleKit 2 apps work. Only one of the two apps should run at a time.
+
+`tools/speech-bench` on the `speech-bench` branch holds the accuracy and speed test. The text below is Gravel's own.
+
 # Gravel
 
 [<img src="https://f-droid.org/badge/get-it-on.png" alt="Get it on F-Droid" height="80">](https://f-droid.org/packages/com.anopticlabs.gravel/)
