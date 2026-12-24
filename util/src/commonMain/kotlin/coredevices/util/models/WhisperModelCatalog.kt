@@ -134,7 +134,9 @@ object WhisperModelCatalog {
     // recorded. Never recommended by itself: it is a user's pick.
     val MODELS: List<WhisperModel> = listOf(
         WhisperModel(
-            id = "parakeet-tdt-0.6b-v3",
+            // Not the bare model name: an earlier engine used that for its own files, which the
+            // app still has to recognize as leftovers.
+            id = "parakeet-tdt-0.6b-v3-q8_0",
             tier = WhisperTier.Parakeet,
             displayName = "NVIDIA Parakeet v3 (25 European languages)",
             fileName = "ggml-parakeet-tdt-0.6b-v3-q8_0.bin",

@@ -23,7 +23,7 @@ class WhisperModelCatalogTest {
         // in the table is a loud failure naming this test, which points
         // back at that procedure.
         val vetted = mapOf(
-            "parakeet-tdt-0.6b-v3" to
+            "parakeet-tdt-0.6b-v3-q8_0" to
                 ("4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e" to 668_757_119L),
             "whisper-small" to
                 ("1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b" to 487_601_967L),
@@ -93,7 +93,7 @@ class WhisperModelCatalogTest {
 
     @Test
     fun unknownIdResolvesToNothing() {
-        assertNull(WhisperModelCatalog.byId("parakeet-tdt-0.6b-v2"))
+        assertNull(WhisperModelCatalog.byId("parakeet-tdt-0.6b-v3"))
         assertNull(WhisperModelCatalog.byId("needle-pebble-ft"))
     }
 
