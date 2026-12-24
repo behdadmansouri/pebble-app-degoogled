@@ -1,0 +1,123 @@
+// Word error rate and speed of the speech engines on audio that went through the watch's codec.
+// usage: bench <model> <shim|stock|parakeet> <clean|BITRATE> <snr_db|none> <threads> < list.tsv
+// list.tsv lines: wav path (16 kHz mono s16), TAB, reference text. Prints id, seconds, ms, reference, text.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <random>
+#include <string>
+#include <vector>
+#include <speex/speex.h>
+#include "parakeet.h"
+#include "whisper.h"
+
+static std::vector<int16_t> read_raw(const std::string &path) {
+    std::ifstream f(path, std::ios::binary);
+    std::vector<char> b((std::istreambuf_iterator<char>(f)), {});
+    std::vector<int16_t> s(b.size() / 2);
+    memcpy(s.data(), b.data(), s.size() * 2);
+    return s;
+}
+
+// PebbleOS v4.44.3 voice_speex.c: wideband, quality 6, complexity 1, then SET_BITRATE; the phone decodes with defaults.
+static std::vector<int16_t> through_speex(const std::vector<int16_t> &in, int bitrate, int *bytes) {
+    void *enc = speex_encoder_init(&speex_wb_mode), *dec = speex_decoder_init(&speex_wb_mode);
+    SpeexBits eb, db;
+    speex_bits_init(&eb);
+    speex_bits_init(&db);
+    int v = 6;
+    speex_encoder_ctl(enc, SPEEX_SET_QUALITY, &v);
+    v = 1;
+    speex_encoder_ctl(enc, SPEEX_SET_COMPLEXITY, &v);
+    v = 16000;
+    speex_encoder_ctl(enc, SPEEX_SET_SAMPLING_RATE, &v);
+    v = bitrate;
+    speex_encoder_ctl(enc, SPEEX_SET_BITRATE, &v);
+    std::vector<int16_t> out;
+    char packet[400];
+    for (size_t i = 0; i + 320 <= in.size(); i += 320) {
+        int16_t frame[320], pcm[320];
+        memcpy(frame, &in[i], sizeof frame);
+        speex_bits_reset(&eb);
+        speex_encode_int(enc, frame, &eb);
+        const int n = speex_bits_write(&eb, packet, sizeof packet);
+        *bytes = n;
+        speex_bits_read_from(&db, packet, n);
+        speex_decode_int(dec, &db, pcm);
+        out.insert(out.end(), pcm, pcm + 320);
+    }
+    return out;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 6) return 2;
+    const std::string kind = argv[2], codec = argv[3], snr = argv[4];
+    const int threads = atoi(argv[5]);
+    whisper_context *w = nullptr;
+    parakeet_context *p = nullptr;
+    if (kind == "parakeet") {
+        auto cp = parakeet_context_default_params();
+        cp.use_gpu = false;
+        p = parakeet_init_from_file_with_params(argv[1], cp);
+    } else {
+        auto cp = whisper_context_default_params();
+        cp.use_gpu = false;
+        w = whisper_init_from_file_with_params(argv[1], cp);
+    }
+    if (!w && !p) return 3;
+    std::mt19937 rng(7);
+    std::normal_distribution<float> normal(0, 1);
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const auto tab = line.find('\t');
+        const std::string path = line.substr(0, tab), ref = line.substr(tab + 1);
+        auto s = read_raw(path);
+        // Level: the watch's captures sit near -25 dBFS (DESIGN_NOTES), after the firmware's own gain.
+        double e = 0;
+        for (auto x : s) e += double(x) * x;
+        const double rms = std::sqrt(e / s.size());
+        const double gain = 32768 * std::pow(10, -25 / 20.0) / std::max(rms, 1.0);
+        const double noise = snr == "none" ? 0 : 32768 * std::pow(10, (-25 - atof(snr.c_str())) / 20.0);
+        for (auto &x : s) x = int16_t(std::clamp(x * gain + noise * normal(rng), -32768.0, 32767.0));
+        int bytes = 0;
+        if (codec != "clean") s = through_speex(s, atoi(codec.c_str()), &bytes);
+        std::vector<float> f(s.size());
+        for (size_t i = 0; i < s.size(); ++i) f[i] = s[i] / 32768.f;
+
+        const auto t0 = std::chrono::steady_clock::now();
+        std::string text;
+        if (p) {
+            auto fp = parakeet_full_default_params(PARAKEET_SAMPLING_GREEDY);
+            fp.n_threads = threads;
+            fp.no_context = true;
+            if (parakeet_full(p, fp, f.data(), int(f.size())) != 0) text = "ENGINEERROR";
+            else for (int i = 0; i < parakeet_full_n_segments(p); ++i) text += parakeet_full_get_segment_text(p, i);
+        } else {
+            auto fp = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+            fp.n_threads = threads;
+            fp.language = "en";
+            fp.no_timestamps = true;
+            fp.print_progress = false;
+            fp.suppress_nst = true;
+            if (kind == "shim") { // whisper_jni.cpp nativeTranscribe
+                fp.audio_ctx = std::min(int(f.size() / 320) + 64, 1500);
+                fp.temperature_inc = 0;
+                fp.max_tokens = 32;
+            }
+            if (whisper_full(w, fp, f.data(), int(f.size())) != 0) text = "ENGINEERROR";
+            else for (int i = 0; i < whisper_full_n_segments(w); ++i) {
+                if (kind == "shim" && whisper_full_get_segment_no_speech_prob(w, i) > 0.6f) continue;
+                text += whisper_full_get_segment_text(w, i);
+            }
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::replace(text.begin(), text.end(), '\n', ' ');
+        printf("%s\t%.2f\t%.0f\t%d\t%s\t%s\n", path.c_str(), f.size() / 16000.0, ms, bytes, ref.c_str(), text.c_str());
+        fflush(stdout);
+    }
+}

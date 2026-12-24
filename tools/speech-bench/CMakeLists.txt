@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.22)
+project(speech_bench LANGUAGES C CXX)
+# The engine flags of whisper-native/src/main/cpp/CMakeLists.txt.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(../../whisper-native/src/main/cpp/whisper.cpp engine)
+add_executable(bench bench.cpp)
+target_link_libraries(bench PRIVATE whisper parakeet speex)

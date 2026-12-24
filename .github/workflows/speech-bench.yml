@@ -1,0 +1,53 @@
+name: Speech bench
+on:
+  push:
+    branches: [speech-bench]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [test-clean, test-other]
+        engine:
+          - { id: small-en-shim, kind: shim, repo: ggerganov/whisper.cpp, commit: 5359861c739e955e79d9a303bcbc70fb988958b1, file: ggml-small.en.bin, sha: c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d }
+          - { id: small-en-stock, kind: stock, repo: ggerganov/whisper.cpp, commit: 5359861c739e955e79d9a303bcbc70fb988958b1, file: ggml-small.en.bin, sha: c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d }
+          - { id: parakeet-v3-q8_0, kind: parakeet, repo: ggml-org/parakeet-GGUF, commit: 35156454d1a39de06863303dd209fd2bed6ee079, file: ggml-parakeet-tdt-0.6b-v3-q8_0.bin, sha: 4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e }
+          - { id: parakeet-v3-q4_0, kind: parakeet, repo: ggml-org/parakeet-GGUF, commit: 35156454d1a39de06863303dd209fd2bed6ee079, file: ggml-parakeet-tdt-0.6b-v3-q4_0.bin, sha: aa7fe2f5fb47d863ca23e8b1d490632d63a2599f515268b6d6bd656158dad45e }
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 whisper-native/src/main/cpp/whisper.cpp
+      - name: Tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libspeex-dev sox time
+          pip install --break-system-packages jiwer whisper-normalizer
+      - name: Build
+        run: |
+          cmake -S tools/speech-bench -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4 --target bench
+      - name: Model and speech
+        run: |
+          curl -fsSL -o model.bin "https://huggingface.co/${{ matrix.engine.repo }}/resolve/${{ matrix.engine.commit }}/${{ matrix.engine.file }}"
+          echo "${{ matrix.engine.sha }}  model.bin" | sha256sum -c
+          curl -fsSL -o speech.tar.gz "https://openslr.trmal.net/resources/12/${{ matrix.set }}.tar.gz"
+          curl -fsSL https://www.openslr.org/resources/12/md5sum.txt | grep "${{ matrix.set }}.tar.gz" | sed 's/ .*/  speech.tar.gz/' | md5sum -c
+          mkdir speech && tar xzf speech.tar.gz -C speech
+          python3 tools/speech-bench/prepare.py speech "$PWD/raw" 200
+      - name: Run
+        run: |
+          mkdir -p results
+          for cond in "clean none" "9800 none" "9800 15" "9800 5" "16800 5" "27800 5" "clean 5"; do
+            set -- $cond
+            name="${{ matrix.set }}_${{ matrix.engine.id }}_$1_$2"
+            /usr/bin/time -f "%M KB peak, $name" -a -o results/memory.txt ./build/bench model.bin ${{ matrix.engine.kind }} $1 $2 4 < raw/list.tsv > "results/$name.tsv" 2> "results/$name.log" || tail -20 "results/$name.log"
+            python3 tools/speech-bench/wer.py "results/$name.tsv" "$name" | tee -a results/scores.jsonl
+          done
+          cat results/memory.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ matrix.set }}-${{ matrix.engine.id }}
+          path: results
