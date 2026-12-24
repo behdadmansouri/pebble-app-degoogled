@@ -1,0 +1,75 @@
+name: Install test
+on:
+- push
+permissions:
+  actions: read
+  contents: read
+jobs:
+  beside-gravel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: gravel-parakeet-unsigned
+        run-id: '51515114571'
+        github-token: ${{ github.token }}
+    - name: Install both and start this one
+      run: 'echo ''KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"'' | sudo tee /etc/udev/rules.d/99-kvm.rules
+
+        sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+        export ANDROID_AVD_HOME="$HOME/avd" && mkdir -p "$ANDROID_AVD_HOME"
+
+        tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
+
+        export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$tools:$PATH"
+
+        image="system-images;android-34;google_apis;x86_64" # runs arm64 libraries by translation
+
+        yes | sdkmanager --install emulator platform-tools "$image" > /dev/null
+
+        keytool -genkeypair -keystore test.p12 -storepass testtest -alias t -keyalg RSA -dname CN=Test
+
+        zipalign -P 16 4 androidApp-release-unsigned.apk this.apk
+
+        apksigner sign --ks test.p12 --ks-pass pass:testtest this.apk
+
+        curl -fsSL -o gravel.apk https://f-droid.org/repo/com.anopticlabs.gravel_2611.apk
+
+        apksigner verify gravel.apk
+
+        echo no | avdmanager create avd -n test -k "$image"
+
+        (emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > emulator.log 2>&1 &)
+
+        timeout 420 adb wait-for-device shell ''while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done''
+
+        adb install gravel.apk
+
+        adb install this.apk
+
+        app=io.github.behdadmansouri.gravel
+
+        adb shell pm list packages | grep gravel
+
+        adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1
+
+        sleep 40
+
+        adb logcat -d | grep -A25 "FATAL EXCEPTION" || true
+
+        adb shell pidof "$app"
+
+        adb exec-out screencap -p > screen.png
+
+        '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: beside-gravel
+        path: 'screen.png
+
+          emulator.log
+
+          '
