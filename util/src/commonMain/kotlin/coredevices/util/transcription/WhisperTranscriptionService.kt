@@ -22,6 +22,7 @@ import coredevices.whisper.WhisperEngineUnavailableException
 import coredevices.whisper.isWhisperSupported
 import coredevices.whisper.pcm16ToShorts
 import coredevices.whisper.shortsToFloats
+import com.anopticlabs.gravel.transcription.raiseQuietSpeech
 import coredevices.whisper.whisperCancel
 import coredevices.whisper.whisperFree
 import coredevices.whisper.whisperInit
@@ -668,7 +669,7 @@ class WhisperTranscriptionService internal constructor(
             logger.i { "Resampling ${sampleRate}Hz audio to ${ENGINE_SAMPLE_RATE}Hz for the engine" }
             samples = Resampler(sampleRate, ENGINE_SAMPLE_RATE).process(samples)
         }
-        return shortsToFloats(samples)
+        return raiseQuietSpeech(shortsToFloats(samples))
     }
 
     private suspend fun warmUpIfIdle() {
