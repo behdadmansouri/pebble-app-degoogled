@@ -1,5 +1,6 @@
 // Word error rate and speed of the speech engines on audio that went through the watch's codec.
-// usage: bench <model> <shim|stock|parakeet> <clean|BITRATE> <snr_db|none> <threads> < list.tsv
+// usage: bench <model> <shim|stock|parakeet> <clean|BITRATE> <snr_db|none> <threads> <level_dbfs> <raw|norm> < list.tsv
+// level_dbfs is the speech's RMS where the codec reads it, after the firmware's x3; norm raises quiet audio on the phone side.
 // list.tsv lines: wav path (16 kHz mono s16), TAB, reference text. Prints id, seconds, ms, reference, text.
 #include <algorithm>
 #include <chrono>
@@ -13,7 +14,7 @@
 #include <string>
 #include <vector>
 #include <speex/speex.h>
-#include "parakeet.h"
+#include "parakeet_engine.h"
 #include "whisper.h"
 
 static std::vector<int16_t> read_raw(const std::string &path) {
@@ -54,16 +55,36 @@ static std::vector<int16_t> through_speex(const std::vector<int16_t> &in, int bi
     return out;
 }
 
+// The loud tenth of the 20 ms frames goes to -20 dBFS, by at most 45 dB and never down.
+static void raise_quiet(std::vector<float> &f) {
+    std::vector<float> rms, mag(f.size());
+    for (size_t i = 0; i + 320 <= f.size(); i += 320) {
+        float e = 0;
+        for (size_t j = i; j < i + 320; ++j) e += f[j] * f[j];
+        rms.push_back(std::sqrt(e / 320));
+    }
+    if (rms.empty()) return;
+    for (size_t i = 0; i < f.size(); ++i) mag[i] = std::fabs(f[i]);
+    std::nth_element(rms.begin(), rms.begin() + rms.size() * 9 / 10, rms.end());
+    std::nth_element(mag.begin(), mag.begin() + mag.size() * 999 / 1000, mag.end());
+    const float loud = rms[rms.size() * 9 / 10], peak = mag[mag.size() * 999 / 1000];
+    if (loud <= 0 || peak <= 0) return;
+    const float g = std::clamp(std::min(0.1f / loud, 0.9f / peak), 1.0f, 178.0f);
+    for (auto &x : f) x = std::clamp(x * g, -1.0f, 1.0f);
+}
+
 int main(int argc, char **argv) {
-    if (argc < 6) return 2;
+    if (argc < 8) return 2;
     const std::string kind = argv[2], codec = argv[3], snr = argv[4];
     const int threads = atoi(argv[5]);
+    const double level = atof(argv[6]);
+    const bool norm = !strcmp(argv[7], "norm");
     whisper_context *w = nullptr;
     parakeet_context *p = nullptr;
     if (kind == "parakeet") {
-        auto cp = parakeet_context_default_params();
-        cp.use_gpu = false;
-        p = parakeet_init_from_file_with_params(argv[1], cp);
+        FILE *file = fopen(argv[1], "rb");
+        if (!file || !parakeet_engine::is_model(file)) return 4;
+        p = parakeet_engine::load(file);
     } else {
         auto cp = whisper_context_default_params();
         cp.use_gpu = false;
@@ -77,26 +98,28 @@ int main(int argc, char **argv) {
         const auto tab = line.find('\t');
         const std::string path = line.substr(0, tab), ref = line.substr(tab + 1);
         auto s = read_raw(path);
-        // Level: the watch's captures sit near -25 dBFS (DESIGN_NOTES), after the firmware's own gain.
         double e = 0;
         for (auto x : s) e += double(x) * x;
         const double rms = std::sqrt(e / s.size());
-        const double gain = 32768 * std::pow(10, -25 / 20.0) / std::max(rms, 1.0);
-        const double noise = snr == "none" ? 0 : 32768 * std::pow(10, (-25 - atof(snr.c_str())) / 20.0);
-        for (auto &x : s) x = int16_t(std::clamp(x * gain + noise * normal(rng), -32768.0, 32767.0));
+        // The microphone's samples are 16-bit before the firmware multiplies them by 3.
+        const double mic = 32768 * std::pow(10, level / 20) / 3;
+        const double noise = snr == "none" ? 0 : mic * std::pow(10, -atof(snr.c_str()) / 20);
+        for (auto &x : s) {
+            const double v = std::round(std::clamp(x * mic / std::max(rms, 1.0) + noise * normal(rng), -32768.0, 32767.0));
+            x = int16_t(std::clamp(v * 3, -32768.0, 32767.0));
+        }
         int bytes = 0;
         if (codec != "clean") s = through_speex(s, atoi(codec.c_str()), &bytes);
         std::vector<float> f(s.size());
         for (size_t i = 0; i < s.size(); ++i) f[i] = s[i] / 32768.f;
+        if (norm) raise_quiet(f);
 
         const auto t0 = std::chrono::steady_clock::now();
         std::string text;
         if (p) {
-            auto fp = parakeet_full_default_params(PARAKEET_SAMPLING_GREEDY);
-            fp.n_threads = threads;
-            fp.no_context = true;
-            if (parakeet_full(p, fp, f.data(), int(f.size())) != 0) text = "ENGINEERROR";
-            else for (int i = 0; i < parakeet_full_n_segments(p); ++i) text += parakeet_full_get_segment_text(p, i);
+            std::vector<parakeet_engine::Segment> segments;
+            if (parakeet_engine::transcribe(p, f.data(), int(f.size()), threads, nullptr, nullptr, segments) != 0) text = "ENGINEERROR";
+            else for (auto &x : segments) text += x.text;
         } else {
             auto fp = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
             fp.n_threads = threads;

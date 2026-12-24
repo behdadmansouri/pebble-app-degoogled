@@ -5,7 +5,26 @@ on:
 permissions:
   contents: read
 jobs:
+  speech:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq sox
+      - name: Pick the sentences
+        run: |
+          curl -fsSL --retry 5 https://www.openslr.org/resources/12/md5sum.txt -o md5sum.txt || curl -fsSL --retry 5 https://openslr.trmal.net/resources/12/md5sum.txt -o md5sum.txt
+          mkdir raw
+          for set in test-clean test-other; do
+            curl -fsSL --retry 5 -C - -o "$set.tar.gz" "https://openslr.trmal.net/resources/12/$set.tar.gz" || curl -fsSL --retry 5 -o "$set.tar.gz" "https://openslr.elda.org/resources/12/$set.tar.gz"
+            grep "$set.tar.gz" md5sum.txt | md5sum -c
+            mkdir "$set" && tar xzf "$set.tar.gz" -C "$set"
+            python3 tools/speech-bench/prepare.py "$set" "raw/$set" 150
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: speech, path: raw }
   bench:
+    needs: speech
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     strategy:
@@ -32,17 +51,17 @@ jobs:
         run: |
           curl -fsSL -o model.bin "https://huggingface.co/${{ matrix.engine.repo }}/resolve/${{ matrix.engine.commit }}/${{ matrix.engine.file }}"
           echo "${{ matrix.engine.sha }}  model.bin" | sha256sum -c
-          curl -fsSL -o speech.tar.gz "https://openslr.trmal.net/resources/12/${{ matrix.set }}.tar.gz"
-          curl -fsSL https://www.openslr.org/resources/12/md5sum.txt | grep "${{ matrix.set }}.tar.gz" | sed 's/ .*/  speech.tar.gz/' | md5sum -c
-          mkdir speech && tar xzf speech.tar.gz -C speech
-          python3 tools/speech-bench/prepare.py speech "$PWD/raw" 200
+      - uses: actions/download-artifact@v4
+        with: { name: speech, path: raw }
       - name: Run
         run: |
           mkdir -p results
-          for cond in "clean none" "9800 none" "9800 15" "9800 5" "16800 5" "27800 5" "clean 5"; do
+          # codec, noise 'snr', level of the speech in dBFS, phone-side level fix
+          for cond in "clean none -25 raw" "9800 none -25 raw" "9800 10 -25 raw" "12800 10 -25 raw" "27800 10 -25 raw" \
+                      "9800 20 -45 raw" "9800 20 -60 raw" "9800 20 -60 norm" "9800 20 -70 raw" "9800 20 -70 norm" "12800 20 -70 raw"; do
             set -- $cond
-            name="${{ matrix.set }}_${{ matrix.engine.id }}_$1_$2"
-            /usr/bin/time -f "%M KB peak, $name" -a -o results/memory.txt ./build/bench model.bin ${{ matrix.engine.kind }} $1 $2 4 < raw/list.tsv > "results/$name.tsv" 2> "results/$name.log" || tail -20 "results/$name.log"
+            name="${{ matrix.set }}_${{ matrix.engine.id }}_$1_$2_$3_$4"
+            /usr/bin/time -f "%M KB peak, $name" -a -o results/memory.txt ./build/bench model.bin ${{ matrix.engine.kind }} $1 $2 4 $3 $4 < raw/${{ matrix.set }}/list.tsv > "results/$name.tsv" 2> "results/$name.log" || tail -20 "results/$name.log"
             python3 tools/speech-bench/wer.py "results/$name.tsv" "$name" | tee -a results/scores.jsonl
           done
           cat results/memory.txt

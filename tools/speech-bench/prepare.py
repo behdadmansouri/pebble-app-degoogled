@@ -13,6 +13,6 @@ rows = []
 for flac, text in items:
     raw = out / (flac.stem + ".raw")
     subprocess.run(["sox", flac, "-r", "16000", "-c", "1", "-b", "16", "-e", "signed", raw], check=True)
-    if 2 <= raw.stat().st_size / 32000 <= 15: rows.append(f"{raw}\t{text}")
+    if 2 <= raw.stat().st_size / 32000 <= 15: rows.append(f"raw/{out.name}/{raw.name}\t{text}")
     if len(rows) == count: break
 (out / "list.tsv").write_text("\n".join(rows) + "\n")
